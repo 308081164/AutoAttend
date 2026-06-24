@@ -486,6 +486,7 @@ public class QuoteService {
         map.put("riskKeys", req.getRiskKeys() != null ? new ArrayList<>(req.getRiskKeys()) : new ArrayList<String>());
         map.put("urgencyRush", req.isUrgencyRush());
         map.put("priceConfigId", req.getPriceConfigId());
+        map.put("durationCoefficientOverride", req.getDurationCoefficientOverride());
         map.put("auditChecklist", req.getAuditChecklist() != null ? new LinkedHashMap<>(req.getAuditChecklist()) : Map.of());
         return map;
     }
@@ -595,7 +596,9 @@ public class QuoteService {
         if (priceRow == null) throw new IllegalStateException("未配置人天单价，请先执行 schema_quote_mysql.sql 或新增单价配置");
         BigDecimal pricePerDay = toBd(priceRow.get("pricePerDay"));
         String regionLabel = Objects.toString(priceRow.get("regionLabel"), "");
-        BigDecimal durationCoeff = normalizeDurationCoefficientForCalc(priceRow.get("durationCoefficient"));
+        BigDecimal durationCoeff = req.getDurationCoefficientOverride() != null
+                ? resolveDurationCoefficientForSave(req.getDurationCoefficientOverride())
+                : normalizeDurationCoefficientForCalc(priceRow.get("durationCoefficient"));
         BigDecimal estimatedDuration = totalDays.multiply(durationCoeff).setScale(2, RoundingMode.HALF_UP);
         BigDecimal baseAmount = totalDays.multiply(pricePerDay).setScale(2, RoundingMode.HALF_UP);
         BigDecimal mult = BigDecimal.ONE.add(riskPct.divide(HUNDRED, 6, RoundingMode.HALF_UP));
@@ -1259,6 +1262,31 @@ public class QuoteService {
         r.setPriceAdjustNote(trimToNull(req.getNote()));
         r.setFinalAmount(newTotal);
         resultMapper.updatePriceAdjustment(tid(), r.getId(), newTotal, baseline, k, newTotal, r.getPriceAdjustNote());
+        QuoteResult out = resultMapper.findById(tid(), r.getId());
+        return resultToMap(out != null ? out : r);
+    }
+
+    /**
+     * 手动调整预计工期（天）；同步反算并更新采用的工期系数。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> adjustQuoteDuration(long resultId, QuoteDurationAdjustRequest req) {
+        if (req == null || req.getEstimatedDurationDays() == null) {
+            throw new IllegalArgumentException("请填写预计工期（天）");
+        }
+        QuoteResult r = resultMapper.findById(tid(), resultId);
+        if (r == null) {
+            throw new IllegalArgumentException("报价结果不存在");
+        }
+        BigDecimal days = req.getEstimatedDurationDays().setScale(2, RoundingMode.HALF_UP);
+        if (days.compareTo(new BigDecimal("0.01")) < 0 || days.compareTo(new BigDecimal("99999")) > 0) {
+            throw new IllegalArgumentException("预计工期需在 0.01～99999 天之间");
+        }
+        r.setEstimatedDurationDays(days);
+        if (r.getTotalDays() != null && r.getTotalDays().compareTo(BigDecimal.ZERO) > 0) {
+            r.setDurationCoefficientUsed(days.divide(r.getTotalDays(), 4, RoundingMode.HALF_UP));
+        }
+        resultMapper.updateDuration(tid(), r.getId(), r.getEstimatedDurationDays(), r.getDurationCoefficientUsed());
         QuoteResult out = resultMapper.findById(tid(), r.getId());
         return resultToMap(out != null ? out : r);
     }

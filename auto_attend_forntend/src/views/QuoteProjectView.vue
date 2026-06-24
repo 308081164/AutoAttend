@@ -484,7 +484,7 @@
         </div>
       </section>
 
-      <section v-if="projectId" class="card">
+      <section v-if="projectId" class="card quote-calc-card">
         <h2>报价计算</h2>
         <div class="risk-grid">
           <label v-for="r in riskConfigsForCalculator" :key="r.riskKey" class="chk">
@@ -501,6 +501,10 @@
             <option v-for="p in priceConfigs" :key="p.id" :value="p.id">{{ formatPriceTierOption(p) }}</option>
           </select>
         </label>
+        <label class="duration-coeff-row">{{ $t('quote.durationCoefficientOverride') }}
+          <input v-model.number="durationCoefficientOverride" type="number" step="0.01" min="0.01" max="100" class="inp num narrow" :title="$t('quote.durationCoefficientHint')" @input="durationCoeffTouched = true" />
+          <span class="hint">{{ $t('quote.durationCoefficientOverrideHint') }}</span>
+        </label>
         <h3>{{ $t('quote.auditTitle') }}</h3>
         <div class="risk-grid">
           <label class="chk"><input type="checkbox" v-model="audit.changeLimit" /> 限制需求变更次数</label>
@@ -509,11 +513,36 @@
           <label class="chk"><input type="checkbox" v-model="audit.deployFee" /> 含部署上线费用</label>
           <label class="chk"><input type="checkbox" v-model="audit.maintenanceScope" /> 维护期及范围明确</label>
         </div>
-        <button type="button" class="btn primary" :disabled="calculating" @click="runCalculate">{{ $t('quote.calculate') }}</button>
+        <div class="quote-calc-actions">
+          <button type="button" class="btn primary" :disabled="calculating || priceAdjusting" @click="runCalculate">
+            <span v-if="calculating" class="quote-calc-inline-spinner" aria-hidden="true"></span>
+            {{ calculating ? $t('quote.calculating') : $t('quote.calculate') }}
+          </button>
+        </div>
 
-        <div v-if="calcResult" class="result-box">
+        <div v-if="calculating || priceAdjusting" class="quote-calc-loading-panel" role="status" aria-live="polite">
+          <div class="quote-calc-spinner"></div>
+          <p class="hint">{{ calculating ? $t('quote.calculatingHint') : $t('quote.priceAdjustingHint') }}</p>
+        </div>
+
+        <div
+          v-if="calcResult && !calculating"
+          ref="calcResultBox"
+          class="result-box"
+          :key="'calc-result-' + calcResult.id + '-' + calcResult.finalAmount + '-' + (calcResult.adjustedFinalAmount || '')"
+        >
           <h3>{{ $t('quote.resultTitle') }}</h3>
           <p>{{ $t('quote.totalDays') }}：{{ calcResult.totalDays }} &nbsp; {{ $t('quote.durationCoefficientUsed') }}：{{ formatCoeff(calcResult.durationCoefficientUsed) }} &nbsp; {{ $t('quote.estimatedDuration') }}：{{ calcResult.estimatedDurationDays != null ? calcResult.estimatedDurationDays : '—' }} {{ $t('quote.durationUnitDays') }} &nbsp; {{ $t('quote.baseAmount') }}：¥{{ calcResult.baseAmount }}</p>
+          <div class="duration-edit-row">
+            <label>{{ $t('quote.customEstimatedDuration') }}
+              <input v-model.number="customEstimatedDurationDays" type="number" min="0.01" max="99999" step="0.5" class="inp num narrow" />
+              <span class="hint">{{ $t('quote.durationUnitDays') }}</span>
+            </label>
+            <button type="button" class="btn secondary btn-sm" :disabled="durationSaving || !calcResult.id" @click="saveCustomDuration">
+              <span v-if="durationSaving" class="quote-calc-inline-spinner" aria-hidden="true"></span>
+              {{ durationSaving ? $t('quote.durationSaving') : $t('quote.applyDuration') }}
+            </button>
+          </div>
           <p>{{ $t('quote.riskPct') }}：{{ calcResult.riskPctTotal }} &nbsp; 风险金额：¥{{ calcResult.riskAmount }}</p>
           <p>模型基线总价：¥{{ calcResult.baselineFinalAmount != null ? calcResult.baselineFinalAmount : calcResult.finalAmount }}
             <template v-if="calcResult.priceScaleFactor != null && Number(calcResult.priceScaleFactor) !== 1"> &nbsp; 商务系数：{{ calcResult.priceScaleFactor }}</template>
@@ -524,7 +553,10 @@
             <label>目标总价 ¥<input v-model.number="priceAdjustTarget" type="number" min="0" step="100" class="inp num narrow" placeholder="可选" /></label>
             <label>或 系数 <input v-model.number="priceAdjustFactor" type="number" min="0.01" max="100" step="0.01" class="inp num narrow" placeholder="如0.92" /></label>
             <label>说明 <input v-model="priceAdjustNote" class="inp" placeholder="可选，如客户预算区间" /></label>
-            <button type="button" class="btn secondary" :disabled="priceAdjusting" @click="runPriceAdjust">{{ priceAdjusting ? '应用中…' : '应用商务调价' }}</button>
+            <button type="button" class="btn secondary" :disabled="priceAdjusting || calculating" @click="runPriceAdjust">
+              <span v-if="priceAdjusting" class="quote-calc-inline-spinner" aria-hidden="true"></span>
+              {{ priceAdjusting ? $t('quote.priceAdjusting') : $t('quote.applyPriceAdjust') }}
+            </button>
           </div>
           <p>{{ $t('quote.confidence') }}：{{ calcResult.confidenceScore }}（{{ calcResult.confidenceLevel }}）</p>
           <ul v-if="calcResult.riskHints && calcResult.riskHints.length"><li v-for="(h, i) in calcResult.riskHints" :key="i">{{ h }}</li></ul>
@@ -1241,6 +1273,10 @@ export default {
       calcResult: null,
       calculating: false,
       priceAdjusting: false,
+      durationCoefficientOverride: 1.2,
+      customEstimatedDurationDays: null,
+      durationSaving: false,
+      durationCoeffTouched: false,
       priceAdjustTarget: null,
       priceAdjustFactor: null,
       priceAdjustNote: '',
@@ -1408,6 +1444,7 @@ export default {
         rk: this.selectedRisks,
         ur: this.urgencyRush,
         pc: this.priceConfigId,
+        dc: this.durationCoefficientOverride,
         au: this.audit
       })
     },
@@ -1619,6 +1656,13 @@ export default {
       if (this.pageLoading || this.restoringCalcPrefs) return
       this.scheduleQuoteCalcPrefsSave()
     },
+    priceConfigId (val, oldVal) {
+      if (this.pageLoading || this.restoringCalcPrefs) return
+      if (val == null || val === oldVal) return
+      if (!this.durationCoeffTouched) {
+        this.syncDurationCoefficientFromTier()
+      }
+    },
     projectPayloadSnapshot: {
       handler (val) {
         if (this.pageLoading || this.restoringProject || !this.projectId) return
@@ -1796,6 +1840,7 @@ export default {
     resetCalcPrefsUi () {
       this.selectedRisks = []
       this.urgencyRush = false
+      this.durationCoeffTouched = false
       this.audit = {
         changeLimit: false,
         acceptanceClear: false,
@@ -1803,14 +1848,92 @@ export default {
         deployFee: false,
         maintenanceScope: false
       }
-      if (this.priceConfigs.length) this.priceConfigId = this.priceConfigs[0].id
-      else this.priceConfigId = null
+      if (this.priceConfigs.length) {
+        this.priceConfigId = this.priceConfigs[0].id
+        this.syncDurationCoefficientFromTier()
+      } else {
+        this.priceConfigId = null
+        this.durationCoefficientOverride = 1.2
+      }
+    },
+    syncDurationCoefficientFromTier () {
+      const p = (this.priceConfigs || []).find(x => Number(x.id) === Number(this.priceConfigId))
+      const coeff = p && p.durationCoefficient != null ? Number(p.durationCoefficient) : 1.2
+      this.durationCoefficientOverride = Number.isFinite(coeff) && coeff > 0 ? coeff : 1.2
+    },
+    mapModulesFromServer (mods) {
+      if (!Array.isArray(mods) || !mods.length) {
+        return [emptyModule()]
+      }
+      return mods.map((m, idx) => ({
+        name: m.name,
+        sortOrder: m.sortOrder != null ? m.sortOrder : idx,
+        deliverableKey: m.deliverableKey || 'default',
+        deliverableLabel: m.deliverableLabel || '',
+        techStack: m.techStack != null ? String(m.techStack) : '',
+        items: (m.items || []).map(it => ({
+          name: it.name,
+          complexity: it.complexity || 'standard',
+          quantity: it.quantity || 1,
+          excludedFromScale: !!it.excludedFromScale,
+          linePriceSnap: it.linePriceSnap,
+          linePriceAdjusted: it.linePriceAdjusted,
+          estimatedDays: it.estimatedDays
+        }))
+      }))
+    },
+    applyModulesFromServer (mods) {
+      this.modules = this.mapModulesFromServer(mods)
+    },
+    syncCustomDurationFromCalcResult () {
+      if (this.calcResult && this.calcResult.estimatedDurationDays != null) {
+        const d = Number(this.calcResult.estimatedDurationDays)
+        this.customEstimatedDurationDays = Number.isFinite(d) ? d : null
+      }
+    },
+    applyCalcResultFromApi (data, preserveHints = true) {
+      if (!data) return
+      const prevHints = preserveHints && this.calcResult ? this.calcResult.riskHints : null
+      const prevLevel = preserveHints && this.calcResult ? this.calcResult.confidenceLevel : null
+      this.calcResult = {
+        ...data,
+        riskHints: data.riskHints || prevHints || [],
+        confidenceLevel: data.confidenceLevel || prevLevel || ''
+      }
+      this.syncCustomDurationFromCalcResult()
+      this.persistPriceFingerprintAfterSave()
+    },
+    scrollToCalcResult () {
+      const el = this.$refs.calcResultBox
+      if (el && typeof el.scrollIntoView === 'function') {
+        el.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+      }
+    },
+    async refreshQuotePricing (pid) {
+      const resp = await this.$http.get('/admin/quote/projects/' + pid)
+      if (resp.data && resp.data.code === 0 && resp.data.data) {
+        const d = resp.data.data
+        if (Array.isArray(d.modules)) {
+          this.applyModulesFromServer(d.modules)
+        }
+        if (d.latestResult) {
+          this.applyCalcResultFromApi({
+            ...d.latestResult,
+            riskHints: (this.calcResult && this.calcResult.riskHints) || [],
+            confidenceLevel: (this.calcResult && this.calcResult.confidenceLevel) || ''
+          }, false)
+        }
+        await this.syncArtifactReadyFromServer()
+        return true
+      }
+      return false
     },
     buildQuoteCalcPrefsPayload () {
       return {
         riskKeys: Array.isArray(this.selectedRisks) ? [...this.selectedRisks] : [],
         urgencyRush: !!this.urgencyRush,
         priceConfigId: this.priceConfigId,
+        durationCoefficientOverride: this.durationCoefficientOverride,
         auditChecklist: { ...this.audit }
       }
     },
@@ -1823,6 +1946,15 @@ export default {
       const pid = prefs.priceConfigId
       if (pid != null && this.priceConfigs.some(p => Number(p.id) === Number(pid))) {
         this.priceConfigId = Number(pid)
+      }
+      if (prefs.durationCoefficientOverride != null) {
+        const c = Number(prefs.durationCoefficientOverride)
+        if (Number.isFinite(c) && c > 0) {
+          this.durationCoefficientOverride = c
+          this.durationCoeffTouched = true
+        }
+      } else if (!this.durationCoeffTouched) {
+        this.syncDurationCoefficientFromTier()
       }
       const ac = prefs.auditChecklist
       if (ac && typeof ac === 'object') {
@@ -1874,6 +2006,7 @@ export default {
         if (r2.data && r2.data.code === 0) {
           this.priceConfigs = r2.data.data || []
           if (this.priceConfigs.length && !this.priceConfigId) this.priceConfigId = this.priceConfigs[0].id
+          if (!this.durationCoeffTouched) this.syncDurationCoefficientFromTier()
         }
         if (r3.data && r3.data.code === 0) this.applyPresetPickerPayload(r3.data.data)
         else this.presetItems = []
@@ -1960,52 +2093,19 @@ export default {
             this.contractContext = normalizeContractContext(d.quoteContractContext)
             // #1 修复：增量合并 modules，避免整体替换导致失焦和闪烁
             const mods = d.modules || []
-            if (!mods.length) {
-              this.modules = [emptyModule()]
-            } else {
-              const newModules = mods.map((m, idx) => {
-                // 尝试匹配已有模块（按名称），保留用户正在编辑的状态
-                const existing = this.modules.find(em => em.name === m.name)
-                return {
-                  name: m.name,
-                  sortOrder: m.sortOrder != null ? m.sortOrder : idx,
-                  deliverableKey: m.deliverableKey || 'default',
-                  deliverableLabel: m.deliverableLabel || '',
-                  techStack: m.techStack != null ? String(m.techStack) : '',
-                  items: (m.items || []).map(it => {
-                    // 尝试匹配已有 item（按名称），保留用户正在编辑的状态
-                    if (existing && existing.items) {
-                      existing.items.find(ei => ei.name === it.name)
-                    }
-                    return {
-                      name: it.name,
-                      complexity: it.complexity || 'standard',
-                      quantity: it.quantity || 1,
-                      excludedFromScale: !!it.excludedFromScale,
-                      // 优先使用服务端返回的行金额（计算/调价后服务端有最新值）
-                      linePriceSnap: it.linePriceSnap,
-                      linePriceAdjusted: it.linePriceAdjusted
-                    }
-                  })
-                }
-              })
-              // 始终使用服务端数据替换 modules，确保数据一致性
-              // 增量更新在模块重命名/排序变化时会导致数据错乱
-              this.modules = newModules
-            }
+            this.applyModulesFromServer(mods.length ? mods : [emptyModule()])
             if (d.quoteCalcPrefs) {
               this.applyQuoteCalcPrefs(d.quoteCalcPrefs)
             }
-            // #6 修复：保留服务端返回的 riskHints 和 confidenceLevel
             if (d.latestResult) {
-              this.calcResult = {
+              this.applyCalcResultFromApi({
                 ...d.latestResult,
-                // 仅在服务端未返回时才使用默认值
                 riskHints: d.latestResult.riskHints || [],
                 confidenceLevel: d.latestResult.confidenceLevel || ''
-              }
+              }, false)
             } else {
               this.calcResult = null
+              this.customEstimatedDurationDays = null
             }
             this._calcResultLoading = false
             this.provisionMeta = {
@@ -3231,7 +3331,6 @@ export default {
         alert('请先保存项目')
         return
       }
-      // #2 修复：互斥锁，防止与计算报价并发
       if (this.calculating) {
         alert('正在计算报价中，请稍后再调价')
         return
@@ -3251,10 +3350,10 @@ export default {
         if (note) body.note = note
         const resp = await this.$http.post('/admin/quote/projects/' + pid + '/price-adjust', body)
         if (resp.data && resp.data.code === 0 && resp.data.data) {
-          // 不在此处设置 calcResult，避免双重渲染闪烁
-          // loadProject 会从服务端获取最新数据（含调价后的 modules 和 calcResult）
-          await this.loadProject(pid)
+          this.applyCalcResultFromApi(resp.data.data)
+          await this.refreshQuotePricing(pid)
           this.outputRegenAck = {}
+          this.$nextTick(() => this.scrollToCalcResult())
         } else {
           alert((resp.data && resp.data.message) || '调价失败')
         }
@@ -3262,6 +3361,29 @@ export default {
         alert((e.response && e.response.data && e.response.data.message) || '调价失败')
       } finally {
         this.priceAdjusting = false
+      }
+    },
+    async saveCustomDuration () {
+      if (!this.calcResult || !this.calcResult.id) return
+      const days = Number(this.customEstimatedDurationDays)
+      if (!Number.isFinite(days) || days <= 0) {
+        alert(this.$t('quote.durationInvalid'))
+        return
+      }
+      this.durationSaving = true
+      try {
+        const resp = await this.$http.patch('/admin/quote/results/' + this.calcResult.id + '/duration', {
+          estimatedDurationDays: days
+        })
+        if (resp.data && resp.data.code === 0 && resp.data.data) {
+          this.applyCalcResultFromApi(resp.data.data)
+        } else {
+          alert((resp.data && resp.data.message) || this.$t('quote.durationSaveFail'))
+        }
+      } catch (e) {
+        alert((e.response && e.response.data && e.response.data.message) || this.$t('quote.durationSaveFail'))
+      } finally {
+        this.durationSaving = false
       }
     },
     removeItem (mi, ii) {
@@ -3291,20 +3413,20 @@ export default {
           riskKeys: this.selectedRisks,
           urgencyRush: this.urgencyRush,
           priceConfigId: this.priceConfigId,
+          durationCoefficientOverride: this.durationCoefficientOverride,
           auditChecklist: { ...this.audit }
         }
-        // 组件点击埋点：由“报价计算/Calculate”触发
         this.$http.post('/admin/ops/events/component-click', {
           componentKey: 'hub_quote',
           coreApiKey: 'quote_calculate'
         }).catch(() => {})
         const resp = await this.$http.post('/admin/quote/projects/' + pid + '/calculate', body)
         if (resp.data && resp.data.code === 0 && resp.data.data) {
-          // 不在此处设置 calcResult，避免双重渲染闪烁
-          await this.loadProject(pid)
+          this.applyCalcResultFromApi(resp.data.data)
+          await this.refreshQuotePricing(pid)
           this.outputRegenAck = {}
           await this.loadContractIfAny()
-          await this.syncArtifactReadyFromServer()
+          this.$nextTick(() => this.scrollToCalcResult())
         } else {
           alert((resp.data && resp.data.message) || '计算失败')
         }
@@ -4510,6 +4632,60 @@ label.block {
   opacity: 0.65;
   cursor: not-allowed;
   pointer-events: none;
+}
+.quote-calc-card {
+  position: relative;
+}
+.quote-calc-actions {
+  margin-top: 12px;
+}
+.quote-calc-loading-panel {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 16px;
+  padding: 14px 16px;
+  border-radius: 8px;
+  background: var(--surface-muted, #f5f7fa);
+  border: 1px solid var(--border, #e5e7eb);
+}
+.quote-calc-spinner,
+.quote-calc-inline-spinner {
+  width: 22px;
+  height: 22px;
+  border: 2.5px solid var(--border, #e5e7eb);
+  border-top-color: var(--primary, #2563eb);
+  border-radius: 50%;
+  animation: quote-calc-spin 0.75s linear infinite;
+  flex-shrink: 0;
+}
+.quote-calc-inline-spinner {
+  width: 14px;
+  height: 14px;
+  border-width: 2px;
+  display: inline-block;
+  vertical-align: middle;
+  margin-right: 6px;
+}
+@keyframes quote-calc-spin {
+  to { transform: rotate(360deg); }
+}
+.duration-coeff-row,
+.duration-edit-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin: 10px 0;
+}
+.duration-edit-row {
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--surface-muted, #f8fafc);
+}
+.btn.primary .quote-calc-inline-spinner {
+  border-top-color: #fff;
+  border-color: rgba(255, 255, 255, 0.35);
 }
 .visually-hidden-file {
   position: absolute;

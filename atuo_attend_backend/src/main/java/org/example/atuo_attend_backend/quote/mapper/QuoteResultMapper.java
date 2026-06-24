@@ -51,4 +51,10 @@ public interface QuoteResultMapper {
                               @Param("priceScaleFactor") java.math.BigDecimal priceScaleFactor,
                               @Param("adjustedFinalAmount") java.math.BigDecimal adjustedFinalAmount,
                               @Param("priceAdjustNote") String priceAdjustNote);
+
+    @Update("UPDATE biz_quote_result SET estimated_duration_days = #{estimatedDurationDays}, " +
+            "duration_coefficient_used = #{durationCoefficientUsed} WHERE tenant_id = #{tenantId} AND id = #{id}")
+    int updateDuration(@Param("tenantId") long tenantId, @Param("id") long id,
+                       @Param("estimatedDurationDays") java.math.BigDecimal estimatedDurationDays,
+                       @Param("durationCoefficientUsed") java.math.BigDecimal durationCoefficientUsed);
 }

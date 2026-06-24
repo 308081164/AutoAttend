@@ -284,11 +284,23 @@ public class AdminQuoteController {
     public ApiResponse<Map<String, Object>> priceAdjust(@PathVariable long id,
                                                         @RequestBody(required = false) QuotePriceAdjustRequest body) {
         try {
-            return ApiResponse.ok(quoteService.applyPriceAdjustment(id, body != null ? body : new QuotePriceAdjustRequest()));
+            Map<String, Object> data = quoteService.applyPriceAdjustment(id, body != null ? body : new QuotePriceAdjustRequest());
+            return ApiResponse.ok(data);
         } catch (IllegalArgumentException e) {
             return ApiResponse.error(40000, e.getMessage());
         } catch (IllegalStateException e) {
             return ApiResponse.error(50000, e.getMessage());
+        }
+    }
+
+    /** 手动调整预计工期（天） */
+    @PatchMapping("/results/{resultId}/duration")
+    public ApiResponse<Map<String, Object>> adjustDuration(@PathVariable long resultId,
+                                                           @RequestBody QuoteDurationAdjustRequest body) {
+        try {
+            return ApiResponse.ok(quoteService.adjustQuoteDuration(resultId, body));
+        } catch (IllegalArgumentException e) {
+            return ApiResponse.error(40000, e.getMessage());
         }
     }
 
