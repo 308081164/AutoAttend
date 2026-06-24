@@ -22,6 +22,10 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.multipart.MultipartFile;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
@@ -33,6 +37,8 @@ import jakarta.servlet.http.HttpServletRequest;
 @RestController
 @RequestMapping("/api/admin/quote")
 public class AdminQuoteController {
+
+    private static final Logger log = LoggerFactory.getLogger(AdminQuoteController.class);
 
     private final QuoteService quoteService;
     private final QuoteAiAcceptanceTestCasesJobService acceptanceJobService;
@@ -81,6 +87,24 @@ public class AdminQuoteController {
             return ApiResponse.ok(data);
         } catch (IllegalArgumentException e) {
             return ApiResponse.error(40000, e.getMessage());
+        } catch (Exception e) {
+            log.error("createProject failed", e);
+            return ApiResponse.error(50000, "保存失败：" + (e.getMessage() != null ? e.getMessage() : "服务器内部错误"));
+        }
+    }
+
+    /**
+     * AI 智能录入：从 Word/PDF 等文档提取纯文本填入需求描述框（不落库）。
+     */
+    @PostMapping("/ai/extract-requirement-text")
+    public ApiResponse<Map<String, Object>> extractRequirementText(@RequestParam("file") MultipartFile file) {
+        try {
+            return ApiResponse.ok(quoteService.extractRequirementTextFromDocument(file));
+        } catch (IllegalArgumentException e) {
+            return ApiResponse.error(40000, e.getMessage());
+        } catch (Exception e) {
+            log.error("extractRequirementText failed", e);
+            return ApiResponse.error(50000, e.getMessage() != null ? e.getMessage() : "文档解析失败");
         }
     }
 
@@ -224,6 +248,9 @@ public class AdminQuoteController {
             return ApiResponse.ok(data);
         } catch (IllegalArgumentException e) {
             return ApiResponse.error(40000, e.getMessage());
+        } catch (Exception e) {
+            log.error("updateProject failed id={}", id, e);
+            return ApiResponse.error(50000, "保存失败：" + (e.getMessage() != null ? e.getMessage() : "服务器内部错误"));
         }
     }
 

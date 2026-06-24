@@ -16,11 +16,13 @@ import org.example.atuo_attend_backend.biz.mapper.CustomerMapper;
 import org.example.atuo_attend_backend.quote.domain.*;
 import org.example.atuo_attend_backend.quote.dto.*;
 import org.example.atuo_attend_backend.quote.mapper.*;
+import org.example.atuo_attend_backend.common.service.DocumentTextExtractionService;
 import org.example.atuo_attend_backend.tenant.context.TenantConstants;
 import org.example.atuo_attend_backend.tenant.context.TenantContext;
 import org.example.atuo_attend_backend.tenant.quota.TenantResourceQuotaService;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.multipart.MultipartFile;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -52,6 +54,7 @@ public class QuoteService {
     private final SystemConfigService systemConfigService;
     private final TenantResourceQuotaService tenantResourceQuotaService;
     private final CustomerMapper customerMapper;
+    private final DocumentTextExtractionService documentTextExtractionService;
     private final ObjectMapper objectMapper = new ObjectMapper();
     /** 模型偶发在字符串内输出未转义控制字符时，尽量放宽解析（仍须为合法 JSON 结构）。 */
     private final ObjectMapper lenientJsonMapper = new ObjectMapper(
@@ -68,7 +71,8 @@ public class QuoteService {
                         AiAnalysisConfigService aiConfigService, DeepSeekClient deepSeekClient,
                         SystemConfigService systemConfigService,
                         TenantResourceQuotaService tenantResourceQuotaService,
-                        CustomerMapper customerMapper) {
+                        CustomerMapper customerMapper,
+                        DocumentTextExtractionService documentTextExtractionService) {
         this.projectMapper = projectMapper;
         this.moduleMapper = moduleMapper;
         this.itemMapper = itemMapper;
@@ -84,6 +88,14 @@ public class QuoteService {
         this.systemConfigService = systemConfigService;
         this.tenantResourceQuotaService = tenantResourceQuotaService;
         this.customerMapper = customerMapper;
+        this.documentTextExtractionService = documentTextExtractionService;
+    }
+
+    /**
+     * AI 智能录入：从 Word/PDF 等文档提取纯文本（不落库）。
+     */
+    public Map<String, Object> extractRequirementTextFromDocument(MultipartFile file) {
+        return documentTextExtractionService.extractFromUpload(file);
     }
 
     private static long tid() {
@@ -131,6 +143,7 @@ public class QuoteService {
         if (p.getQuoteKind() == null) {
             p.setQuoteKind("single");
         }
+        p.setQuotaLocked(false);
         p.setTenantId(tid());
         projectMapper.insert(p);
         saveModules(p.getId(), dto.getModules(), null, null);

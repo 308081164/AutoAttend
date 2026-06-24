@@ -207,9 +207,9 @@
             <span v-if="aiCharCount > 10000">（将分批解析）</span>
           </div>
           <div class="ai-file-row">
-            <label class="btn secondary ai-file-btn">
-              {{ $t('quote.aiModuleUploadText') }}
-              <input type="file" class="visually-hidden-file" accept=".txt,.md,.markdown,text/plain" @change="onAiRequirementFile" />
+            <label class="btn secondary ai-file-btn" :class="{ disabled: aiFileExtracting }">
+              {{ aiFileExtracting ? $t('quote.aiModuleUploadExtracting') : $t('quote.aiModuleUploadText') }}
+              <input type="file" class="visually-hidden-file" accept=".txt,.md,.markdown,.pdf,.doc,.docx,text/plain,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document" :disabled="aiFileExtracting" @change="onAiRequirementFile" />
             </label>
             <span v-if="aiFileName" class="ai-file-name">{{ aiFileName }}</span>
           </div>
@@ -1348,6 +1348,7 @@ export default {
       aiMergeMode: 'replace',
       aiMultiDeliverableMode: false,
       aiModuleParsing: false,
+      aiFileExtracting: false,
       aiModuleMsg: '',
       aiModuleOk: false,
       aiAcceptanceParsing: false,
@@ -2560,11 +2561,15 @@ export default {
         }
       } catch (e) {
         this.saveOk = false
-        const msg = (e.response && e.response.data && e.response.data.message) || '网络错误'
+        const data = e.response && e.response.data
+        const msg = (data && (data.message || data.error)) || '网络错误'
         this.saveMsg = msg
-        const hint = (e.response && e.response.status === 400)
+        const status = e.response && e.response.status
+        const hint = status === 400
           ? this.$t('quote.saveHttp400Hint')
-          : this.$t('quote.saveNetworkHint')
+          : (status >= 500 || (data && data.code === 50000))
+            ? this.$t('quote.saveServerFailHint')
+            : this.$t('quote.saveNetworkHint')
         this.showQuoteError(this.$t('quote.saveServerFailTitle'), msg, hint)
       } finally {
         this.saving = false
@@ -2574,15 +2579,70 @@ export default {
       const f = ev.target && ev.target.files && ev.target.files[0]
       if (!f) return
       this.aiFileName = f.name
-      const reader = new FileReader()
-      reader.onload = () => {
-        const t = typeof reader.result === 'string' ? reader.result : ''
-        if (t) {
-          this.aiRequirementText = (this.aiRequirementText ? this.aiRequirementText + '\n\n' : '') + t
-        }
-      }
-      reader.readAsText(f, 'UTF-8')
       ev.target.value = ''
+
+      const lower = (f.name || '').toLowerCase()
+      const isPlain = lower.endsWith('.txt') || lower.endsWith('.md') || lower.endsWith('.markdown')
+      const isBinaryDoc = lower.endsWith('.pdf') || lower.endsWith('.doc') || lower.endsWith('.docx') || lower.endsWith('.rtf')
+
+      if (!isPlain && !isBinaryDoc) {
+        this.aiModuleOk = false
+        this.aiModuleMsg = this.$t('quote.aiModuleUnsupportedFile')
+        return
+      }
+
+      if (isPlain) {
+        const reader = new FileReader()
+        reader.onload = () => {
+          const t = typeof reader.result === 'string' ? reader.result : ''
+          if (t) {
+            this.appendAiRequirementText(t)
+            this.aiModuleOk = true
+            this.aiModuleMsg = ''
+          }
+        }
+        reader.onerror = () => {
+          this.aiModuleOk = false
+          this.aiModuleMsg = this.$t('quote.aiModuleFileReadFail')
+        }
+        reader.readAsText(f, 'UTF-8')
+        return
+      }
+
+      this.aiFileExtracting = true
+      this.aiModuleMsg = ''
+      const form = new FormData()
+      form.append('file', f)
+      this.$http.post('/admin/quote/ai/extract-requirement-text', form, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+        timeout: 120000
+      }).then(resp => {
+        if (resp.data && resp.data.code === 0 && resp.data.data) {
+          const text = resp.data.data.text || ''
+          if (!String(text).trim()) {
+            this.aiModuleOk = false
+            this.aiModuleMsg = this.$t('quote.aiModuleExtractEmpty')
+            return
+          }
+          this.appendAiRequirementText(text)
+          this.aiModuleOk = true
+          this.aiModuleMsg = resp.data.data.truncated ? this.$t('quote.aiModuleExtractTruncated') : ''
+        } else {
+          this.aiModuleOk = false
+          this.aiModuleMsg = (resp.data && resp.data.message) || this.$t('quote.aiModuleExtractFail')
+        }
+      }).catch(e => {
+        this.aiModuleOk = false
+        const data = e.response && e.response.data
+        this.aiModuleMsg = (data && data.message) || this.$t('quote.aiModuleExtractFail')
+      }).finally(() => {
+        this.aiFileExtracting = false
+      })
+    },
+    appendAiRequirementText (text) {
+      const t = String(text || '').trim()
+      if (!t) return
+      this.aiRequirementText = (this.aiRequirementText ? this.aiRequirementText + '\n\n' : '') + t
     },
     normalizeAiModules (list) {
       const allowed = ['simple', 'standard', 'medium', 'complex', 'extreme']
@@ -4445,6 +4505,11 @@ label.block {
   cursor: pointer;
   display: inline-block;
   margin-top: 0;
+}
+.ai-file-btn.disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
+  pointer-events: none;
 }
 .visually-hidden-file {
   position: absolute;
