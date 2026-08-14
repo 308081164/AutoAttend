@@ -11,6 +11,11 @@
 # 下方挂载 ./atuo_attend_backend/.../db -> /app/db，保证线上执行的是本次部署同步下来的清单（与镜像内 COPY 的 db 双保险）
 #
 # Penpot（快原型 Beta）：与 autoattend 同网络；生产请在宿主机 .env 设置 PENPOT_PUBLIC_URI 为对外访问 URL
+#
+# ========== 网络说明（ECS 39.102.213.51）==========
+# backend 需同时访问 mysql、minio、penpot；ECS 桥接故障时 backend 使用 host 网络，
+# 经 127.0.0.1 访问 mysql(13306)、minio(9000)、penpot(9001) 的宿主机映射端口。
+#
 include:
   - docker-compose.penpot.yml
 
@@ -27,8 +32,9 @@ services:
       MYSQL_USER: autoattend
       MYSQL_PASSWORD: autoattend_pwd
       TZ: Asia/Shanghai
-    # 不映射 3306 到主机，避免与服务器上已有 MySQL 冲突；backend 通过 Docker 网络访问 mysql:3306
-    # 若需从主机连接：docker exec -it autoattend-mysql mysql -u root -p
+    # ECS 桥接故障时：映射到宿主机 13306，backend 经 host.docker.internal 绕行（勿用 3306，与宝塔冲突）
+    ports:
+      - "13306:3306"
     volumes:
       - autoattend_mysql_data:/var/lib/mysql
       - ./atuo_attend_backend/src/main/resources/db/schema_mysql.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
@@ -62,8 +68,8 @@ services:
   backend:
     image: ${IMAGE_BACKEND:-ghcr.io/please-set/autoattend-backend:latest}
     container_name: autoattend-backend
-    networks:
-      - autoattend_net
+    network_mode: host
+    restart: unless-stopped
     depends_on:
       mysql:
         condition: service_healthy
@@ -72,8 +78,8 @@ services:
       penpot-frontend:
         condition: service_started
     environment:
-      DB_HOST: mysql
-      DB_PORT: 3306
+      DB_HOST: "127.0.0.1"
+      DB_PORT: "13306"
       DB_NAME: autoattend
       DB_USER: autoattend
       DB_PASSWORD: autoattend_pwd
@@ -84,7 +90,7 @@ services:
       GITHUB_API_PROXY: ${GITHUB_API_PROXY:-}
       # 本地 Git 兜底目录（容器内路径固定为 /data/git-repos，宿主机路径见下方 volume）
       GIT_WORKSPACE: /data/git-repos
-      MINIO_ENDPOINT: http://minio:9000
+      MINIO_ENDPOINT: http://127.0.0.1:9000
       MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:-minioadmin}
       MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-minioadmin}
       MINIO_BUCKET: autoattend-attachments
@@ -97,7 +103,7 @@ services:
       # 对外访问地址（浏览器）；容器内调 API 用 PENPOT_INTERNAL_URI
       PENPOT_PUBLIC_URI: ${PENPOT_PUBLIC_URI:-}
       PENPOT_API_BASE_URL: ${PENPOT_API_BASE_URL:-}
-      PENPOT_INTERNAL_URI: ${PENPOT_INTERNAL_URI:-http://penpot-frontend:80}
+      PENPOT_INTERNAL_URI: ${PENPOT_INTERNAL_URI:-http://127.0.0.1:9001}
       # 与 docker-compose.penpot 一并部署时建议为 true；若暂不启用 Penpot 栈可设为 false
       PENPOT_ENABLED: ${PENPOT_ENABLED:-true}
       PENPOT_ACCESS_TOKEN: ${PENPOT_ACCESS_TOKEN:-}
@@ -110,7 +116,7 @@ services:
       PENPOT_RPC_PATH_STYLE: ${PENPOT_RPC_PATH_STYLE:-auto}
       PENPOT_CLIENT_HEADER: ${PENPOT_CLIENT_HEADER:-penpot-backend}
       # 直连 Penpot JVM（官方 6060）；PRIMARY 误配时可作为第二 RPC 基址
-      PENPOT_BACKEND_DIRECT_URI: ${PENPOT_BACKEND_DIRECT_URI:-http://penpot-backend:6060}
+      PENPOT_BACKEND_DIRECT_URI: ${PENPOT_BACKEND_DIRECT_URI:-http://127.0.0.1:9001}
       # 与库内 aa_tenant_penpot_credential 密文一致；生产请在 .env 设置长随机串并勿随意变更，否则已有 Token 无法解密
       NEXUS_CRYPTO_DEV_KEY: ${NEXUS_CRYPTO_DEV_KEY:-dev-nexus-crypto-key-change-me}
     volumes:
@@ -118,10 +124,7 @@ services:
       - ./atuo_attend_backend/src/main/resources/db:/app/db:ro
       # 本地 Git 兜底：宿主机目录挂载到容器 /data/git-repos，建议设到新硬盘（如 GIT_REPOS_HOST_PATH=/mnt/newdisk/app/AutoAttend/git-repos）
       - ${GIT_REPOS_HOST_PATH:-./git-repos}:/data/git-repos
-    ports:
-      - "8848:8848"
-    restart: unless-stopped
-    # 不用 curl -f：任意 HTTP 响应（含 404）即表示 8848 已监听；避免 bash /dev/tcp 在 sh 环境下的差异
+    # host 网络：8848 直接监听宿主机，无需 ports 映射
     healthcheck:
       test: ["CMD-SHELL", "curl -sS --connect-timeout 4 -o /dev/null http://127.0.0.1:8848/ || exit 1"]
       interval: 15s

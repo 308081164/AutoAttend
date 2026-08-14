@@ -199,6 +199,14 @@ jobs:
             fi
             export IMAGE_BACKEND IMAGE_FRONTEND IMAGE_PLATFORM_MONITOR_FRONTEND
 
+            echo "=== 部署前端口预检 ==="
+            for port in 8848 8849 8850 9000 9001 9002; do
+              if ss -tlnp | grep -q ":${port} "; then
+                owner=$(ss -tlnp | grep ":${port} " | head -1 || true)
+                echo "端口 ${port} 已监听: ${owner}"
+              fi
+            done
+
             # 同步宿主机 Nginx 配置并 reload（兼容宝塔面板和标准 Nginx）
             # 宝塔面板：配置在 /www/server/nginx/conf/vhost/ 或 nginx.conf 中
             # 标准 Nginx：配置在 /etc/nginx/conf.d/
@@ -271,6 +279,25 @@ jobs:
             # 避免「先全量 up -d 已启动 backend，再 force-recreate backend」导致迁移脚本与 JVM 冷启动跑两遍、8848 迟迟不可用并挤爆 SSH 总时长。
             docker compose -f docker-compose.prod.yml up -d mysql minio penpot-frontend
             docker compose -f docker-compose.prod.yml up -d --no-deps --force-recreate backend
+
+            echo "=== MySQL 连通性检查（host 网络 backend → 127.0.0.1:13306）==="
+            mysql_ok=0
+            for i in $(seq 1 30); do
+              if docker exec autoattend-backend sh -c 'timeout 3 sh -c "echo > /dev/tcp/127.0.0.1/13306"' >/dev/null 2>&1; then
+                mysql_ok=1
+                echo "autoattend-backend -> 127.0.0.1:13306 OK"
+                break
+              fi
+              echo "等待 MySQL 连通 (${i}/30)..."
+              sleep 5
+            done
+            if [ "$mysql_ok" != "1" ]; then
+              echo "错误: autoattend-backend 无法连接 127.0.0.1:13306"
+              echo "请检查 mysql 是否映射 13306:3306，或执行 /usr/local/bin/fix-docker-bridge-local.sh"
+              docker logs --tail 50 autoattend-backend 2>&1 || true
+              exit 1
+            fi
+
             echo "DEPLOY_STAGE=backend_container_started"
 
       # drone-ssh 单条远程会话在部分环境下仍有 ~90s 上限；8848 未就绪时需长等。改为 Runner 上短 SSH 轮询（每轮独立连接），避免误杀并周期性打出后端日志便于排查。
