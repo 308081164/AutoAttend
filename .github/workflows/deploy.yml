@@ -283,9 +283,9 @@ jobs:
             echo "=== MySQL 连通性检查（host 网络 backend → 127.0.0.1:13306）==="
             mysql_ok=0
             for i in $(seq 1 30); do
-              if docker exec autoattend-backend sh -c 'timeout 3 sh -c "echo > /dev/tcp/127.0.0.1/13306"' >/dev/null 2>&1; then
+              if timeout 3 bash -c 'echo > /dev/tcp/127.0.0.1/13306' >/dev/null 2>&1; then
                 mysql_ok=1
-                echo "autoattend-backend -> 127.0.0.1:13306 OK"
+                echo "宿主机 -> 127.0.0.1:13306 OK"
                 break
               fi
               echo "等待 MySQL 连通 (${i}/30)..."
